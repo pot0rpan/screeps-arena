@@ -1,38 +1,10 @@
-// Note that there is no global objects like Game or Memory. All methods, prototypes and constants are imported built-in modules
-// import {
-//   ATTACK,
-//   CostMatrix,
-//   HEAL,
-//   RANGED_ATTACK,
-//   RoomPosition,
-//   getDirection,
-//   getRange,
-//   getObjectById,
-//   getObjectsByPrototype,
-//   getTime
-// } from "game";
-
-// Everything can be imported either from the root /game module or corresponding submodules
-// import { pathFinder } from "game";
-// pathFinder.searchPath();
-// import { prototypes } from "game";
-// prototypes.Creep
-// prototypes.RoomObject
-
-// import {searchPath } from '/game/path-finder';
-// import {Creep} from '/game/prototypes';
-
-// This would work too:
-// import * as PathFinder from '/game/path-finder'; --> PathFinder.searchPath
-// import {Creep} from '/game/prototypes/creep';
-// import * as prototypes from '/game/prototypes'; --> prototypes.Creep
-
-// This stuff is arena-specific
 import { ATTACK, HEAL, RANGED_ATTACK } from "game/constants";
-import { BodyPart, Flag } from "arena";
-import { Creep, GameObject } from "game/prototypes";
-import { getDirection, getObjectsByPrototype, getRange, getTicks } from "game/utils";
-import { searchPath } from "game/path-finder";
+import { initAttackSquads, runAttackSquads } from "./attackers";
+import { Creep } from "game/prototypes";
+import { getObjectsByPrototype } from "game/utils";
+import { runTowers } from "./towers";
+import { Flag } from "arena";
+import { runDefenders } from "./defenders";
 
 declare module "game/prototypes" {
   interface Creep {
@@ -46,114 +18,113 @@ declare module "game/prototypes" {
 // We can define global objects that will be valid for the entire match.
 // The game guarantees there will be no global reset during the match.
 // Note that you cannot assign any game objects here, since they are populated on the first tick, not when the script is initialized.
-let myCreeps: Creep[];
+let isFirstTick = true;
+let attackers: Creep[];
+let defenders: Creep[];
 let enemyCreeps: Creep[];
-let enemyFlag: Flag | undefined;
+let myFlag: Flag;
 
 // This is the only exported function from the main module. It is called every tick.
 export function loop(): void {
-  // We assign global variables here. They will be accessible throughout the tick, and even on the following ticks too.
-  // getObjectsByPrototype function is the alternative to Room.find from Screeps World.
-  // There is no Game.creeps or Game.structures, you can manage game objects in your own way.
-  myCreeps = getObjectsByPrototype(Creep).filter(i => i.my);
-  enemyCreeps = getObjectsByPrototype(Creep).filter(i => !i.my);
-  enemyFlag = getObjectsByPrototype(Flag).find(i => !i.my);
+  // Load or clean globals
+  if (isFirstTick) {
+    const myCreeps = getObjectsByPrototype(Creep).filter(i => i.my);
 
-  // Notice how getTime is a global function, but not Game.time anymore
-  if (getTicks() % 10 === 0) {
-    console.log(`I have ${myCreeps.length} creeps`);
-  }
+    attackers = myCreeps.filter(creep => creep.body.some(part => part.type === RANGED_ATTACK || part.type === HEAL));
+    defenders = myCreeps.filter(creep => creep.body.some(part => part.type === ATTACK));
+    enemyCreeps = getObjectsByPrototype(Creep).filter(i => !i.my);
+    myFlag = getObjectsByPrototype(Flag).find(i => i.my) as Flag;
 
-  // Run all my creeps according to their bodies
-  myCreeps.forEach(creep => {
-    if (creep.body.some(i => i.type === ATTACK)) {
-      meleeAttacker(creep);
-    }
-    if (creep.body.some(i => i.type === RANGED_ATTACK)) {
-      rangedAttacker(creep);
-    }
-    if (creep.body.some(i => i.type === HEAL)) {
-      healer(creep);
-    }
-  });
-}
-
-function meleeAttacker(creep: Creep) {
-  // Here is the alternative to the creep "memory" from Screeps World. All game objects are persistent. You can assign any property to it once, and it will be available during the entire match.
-  if (!creep.initialPos) {
-    creep.initialPos = { x: creep.x, y: creep.y };
-  }
-
-  const targets = enemyCreeps
-    .filter(i => getRange(i, creep.initialPos) < 10)
-    .sort((a, b) => getRange(a, creep) - getRange(b, creep));
-
-  if (targets.length > 0) {
-    creep.moveTo(targets[0]);
-    creep.attack(targets[0]);
+    initAttackSquads(attackers);
   } else {
-    creep.moveTo(creep.initialPos);
+    attackers = attackers.filter(creep => creep.exists);
+    defenders = defenders.filter(creep => creep.exists);
+    enemyCreeps = enemyCreeps.filter(creep => creep.exists);
   }
+
+  runTowers(myFlag, enemyCreeps);
+  runDefenders(defenders, enemyCreeps, myFlag);
+  runAttackSquads(enemyCreeps);
+
+  isFirstTick = false;
 }
 
-function rangedAttacker(creep: Creep) {
-  const targets = enemyCreeps.sort((a, b) => getRange(a, creep) - getRange(b, creep));
+// function meleeAttacker(creep: Creep) {
+//   // Here is the alternative to the creep "memory" from Screeps World. All game objects are persistent. You can assign any property to it once, and it will be available during the entire match.
+//   if (!creep.initialPos) {
+//     creep.initialPos = { x: creep.x, y: creep.y };
+//   }
 
-  if (targets.length > 0) {
-    creep.rangedAttack(targets[0]);
-  }
+//   const targets = enemyCreeps
+//     .filter(i => getRange(i, creep.initialPos) < 10)
+//     .sort((a, b) => getRange(a, creep) - getRange(b, creep));
 
-  if (enemyFlag) {
-    creep.moveTo(enemyFlag);
-  }
+//   if (targets.length > 0) {
+//     creep.moveTo(targets[0]);
+//     creep.attack(targets[0]);
+//   } else {
+//     creep.moveTo(creep.initialPos);
+//   }
+// }
 
-  const range = 3;
-  const enemiesInRange = enemyCreeps.filter(i => getRange(i, creep) < range);
-  if (enemiesInRange.length > 0) {
-    flee(creep, enemiesInRange, range);
-  }
-}
+// function rangedAttacker(creep: Creep) {
+//   const targets = enemyCreeps.sort((a, b) => getRange(a, creep) - getRange(b, creep));
 
-function healer(creep: Creep) {
-  const targets = myCreeps.filter(i => i !== creep && i.hits < i.hitsMax).sort((a, b) => a.hits - b.hits);
+//   if (targets.length > 0) {
+//     creep.rangedAttack(targets[0]);
+//   }
 
-  if (targets.length) {
-    creep.moveTo(targets[0]);
-  } else {
-    if (enemyFlag) {
-      creep.moveTo(enemyFlag);
-    }
-  }
+//   if (enemyFlag) {
+//     creep.moveTo(enemyFlag);
+//   }
 
-  const healTargets = myCreeps.filter(i => getRange(i, creep) <= 3).sort((a, b) => a.hits - b.hits);
+//   const range = 3;
+//   const enemiesInRange = enemyCreeps.filter(i => getRange(i, creep) < range);
+//   if (enemiesInRange.length > 0) {
+//     flee(creep, enemiesInRange, range);
+//   }
+// }
 
-  if (healTargets.length > 0) {
-    if (getRange(healTargets[0], creep) === 1) {
-      creep.heal(healTargets[0]);
-    } else {
-      creep.rangedHeal(healTargets[0]);
-    }
-  }
+// function healer(creep: Creep) {
+//   const targets = myCreeps.filter(i => i !== creep && i.hits < i.hitsMax).sort((a, b) => a.hits - b.hits);
 
-  const range = 7;
-  const enemiesInRange = enemyCreeps.filter(i => getRange(i, creep) < range);
-  if (enemiesInRange.length > 0) {
-    flee(creep, enemiesInRange, range);
-  }
+//   if (targets.length) {
+//     creep.moveTo(targets[0]);
+//   } else {
+//     if (enemyFlag) {
+//       creep.moveTo(enemyFlag);
+//     }
+//   }
 
-  if (enemyFlag) {
-    creep.moveTo(enemyFlag);
-  }
-}
+//   const healTargets = myCreeps.filter(i => getRange(i, creep) <= 3).sort((a, b) => a.hits - b.hits);
 
-function flee(creep: Creep, targets: GameObject[], range: number) {
-  const result = searchPath(
-    creep,
-    targets.map(i => ({ pos: i, range })),
-    { flee: true }
-  );
-  if (result.path.length > 0) {
-    const direction = getDirection(result.path[0].x - creep.x, result.path[0].y - creep.y);
-    creep.move(direction);
-  }
-}
+//   if (healTargets.length > 0) {
+//     if (getRange(healTargets[0], creep) === 1) {
+//       creep.heal(healTargets[0]);
+//     } else {
+//       creep.rangedHeal(healTargets[0]);
+//     }
+//   }
+
+//   const range = 7;
+//   const enemiesInRange = enemyCreeps.filter(i => getRange(i, creep) < range);
+//   if (enemiesInRange.length > 0) {
+//     flee(creep, enemiesInRange, range);
+//   }
+
+//   if (enemyFlag) {
+//     creep.moveTo(enemyFlag);
+//   }
+// }
+
+// function flee(creep: Creep, targets: GameObject[], range: number) {
+//   const result = searchPath(
+//     creep,
+//     targets.map(i => ({ pos: i, range })),
+//     { flee: true }
+//   );
+//   if (result.path.length > 0) {
+//     const direction = getDirection(result.path[0].x - creep.x, result.path[0].y - creep.y);
+//     creep.move(direction);
+//   }
+// }
