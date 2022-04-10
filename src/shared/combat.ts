@@ -86,15 +86,12 @@ export function rangedAttackHostiles(creep: Creep, hostiles: Creep[]): void {
 
   if (inRange.length === 0) return;
 
-  if (inRange.filter(c=>c.getRangeTo(creep) <= 2).length > 2) {
+  if (inRange.filter(c => c.getRangeTo(creep) <= 2).length > 2) {
     creep.rangedMassAttack();
   } else {
     // Give slight boost to healers
     const closest = inRange.sort(
-      (a, b) =>
-        a.getRangeTo(creep) -
-        (hasPart(a, HEAL) ? 5 : 0) -
-        (b.getRangeTo(creep) - (hasPart(b, HEAL) ? 5 : 0))
+      (a, b) => a.getRangeTo(creep) - (hasPart(a, HEAL) ? 5 : 0) - (b.getRangeTo(creep) - (hasPart(b, HEAL) ? 5 : 0))
     )[0];
     // const closest = creep.findClosestByRange(inRange) as Creep;
     if (creep.getRangeTo(closest) <= 3) {
