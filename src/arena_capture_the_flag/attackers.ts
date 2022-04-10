@@ -1,115 +1,13 @@
-import { ATTACK, CreepMoveReturnCode, HEAL, MOVE, RANGED_ATTACK } from "game/constants";
 import { BodyPart, Flag } from "arena";
-import { Creep, GameObject, RoomPosition } from "game/prototypes";
-import { MoveToOpts, searchPath } from "game/path-finder";
-import { getDirection, getObjectsByPrototype, getTicks } from "game";
-
-type SquadState = "regroup" | "attack" | "retreat" | "pickup" | "flag";
-
-type FullSquad = Squad & {
-  leader: Creep;
-  other: Creep;
-};
+import { getObjectsByPrototype, getTicks } from "game";
+import { ATTACK, HEAL, MOVE, RANGED_ATTACK } from "game/constants";
+import { Creep } from "game/prototypes";
+import { hasPart } from "shared/creep";
+import { getLinearRangeTo } from "shared/position";
+import { Squad } from "./Squad";
 
 let squads: Squad[] = [];
 let enemyStillAtStart = true;
-
-// eslint-disable-next-line no-underscore-dangle
-function* _squadIdGen() {
-  let i = 1;
-
-  while (true) {
-    yield i++;
-  }
-}
-
-const genSquadId = _squadIdGen();
-
-class Squad {
-  public id: number;
-  public leader?: Creep;
-  public other?: Creep;
-  public state: SquadState;
-  public target?: BodyPart;
-
-  public constructor(leader: Creep, other: Creep) {
-    this.leader = leader;
-    this.other = other;
-    this.id = genSquadId.next().value as number;
-    this.state = "regroup";
-  }
-
-  private isFatigued(): boolean {
-    return (this.leader?.fatigue || 0) > 0 || (this.other?.fatigue || 0) > 0;
-  }
-
-  public isFullSquad(): this is FullSquad {
-    return !!this.leader?.exists && !!this.other?.exists;
-  }
-
-  public pursueAttack(enemies: Creep[]): void {
-    if (this.isFatigued() || !this.isFullSquad()) return;
-
-    pursueAttack(this.leader, enemies);
-    moveToCreep(this.other, this.leader);
-  }
-
-  public flee(enemies: Creep[]) {
-    if (this.isFatigued() || !this.isFullSquad()) return;
-    flee(this.other, enemies, 10);
-    moveToCreep(this.leader, this.other);
-  }
-
-  public heal() {
-    if (!this.isFullSquad()) return;
-
-    if (this.leader.body.some(part => part.type === HEAL && part.hits > 0)) {
-      this.leader.heal(this.leader);
-    }
-    if (this.other.body.some(part => part.type === HEAL && part.hits > 0)) {
-      const range = this.other.getRangeTo(this.leader);
-
-      if (range === 1) {
-        this.other.heal(this.leader);
-      } else if (range <= 3) {
-        this.other.heal(this.leader);
-      } else {
-        this.other.heal(this.other);
-      }
-    }
-  }
-
-  public moveTo(target: RoomPosition, opts?: MoveToOpts | undefined): CreepMoveReturnCode | -2 | -7 | undefined {
-    if (!this.leader) return;
-
-    if (this.other) {
-      moveToCreep(this.other, this.leader);
-    }
-
-    return this.leader.moveTo(target, opts);
-  }
-
-  public isGrouped(): boolean {
-    if (!this.isFullSquad()) return true;
-    return this.leader.getRangeTo(this.other) === 1;
-  }
-
-  public regroup(): void {
-    if (!this.isFullSquad()) return;
-    this.leader.moveTo(this.other);
-    this.other.moveTo(this.leader);
-  }
-
-  public rangedAttack(hostiles: Creep[]) {
-    if (this.leader) {
-      rangedAttackHostiles(this.leader, hostiles);
-    }
-
-    if (this.other) {
-      rangedAttackHostiles(this.other, hostiles);
-    }
-  }
-}
 
 /** Create initial squads, to be called at start of game */
 export function initAttackSquads(attackers: Creep[]): void {
@@ -117,7 +15,7 @@ export function initAttackSquads(attackers: Creep[]): void {
   const healers: Creep[] = [];
 
   for (const creep of attackers) {
-    if (creep.body.some(part => part.type === RANGED_ATTACK)) {
+    if (hasPart(creep, RANGED_ATTACK)) {
       rangers.push(creep);
     } else {
       healers.push(creep);
@@ -126,7 +24,8 @@ export function initAttackSquads(attackers: Creep[]): void {
 
   for (let i = 0; i < rangers.length; i++) {
     const newSquad = new Squad(rangers[i], healers[i]);
-    if (i === 0) newSquad.state = "flag";
+    // Not effective at higher ELO with actual defenders, need to wait until we kill all other range/healers
+    // if (i === 0) newSquad.state = "flag";
     squads.push(newSquad);
   }
 }
@@ -200,12 +99,26 @@ function assignPartPickups(): void {
     // @ts-ignore
     if (assignedParts[part.id]) continue;
 
-    const closestSquadLeader = part.findClosestByRange(
-      (part.type === MOVE ? squads.map(s => s.leader?.fatigue) : squads.map(s => s.leader)) as Creep[]
-    );
+    let closestSquadLeader: Creep | null = null;
+    const leaders = squads.filter(s => s.state !== "pickup").map(s => s.leader as Creep);
 
-    if (closestSquadLeader && (enemyStillAtStart || closestSquadLeader.getRangeTo(part) < 10)) {
-      const closestSquad = squads.find(s => s.leader?.id === closestSquadLeader.id);
+    if (part.type === MOVE) {
+      if (enemyStillAtStart) {
+        closestSquadLeader = part.findClosestByRange(leaders);
+      } else {
+        closestSquadLeader = part.findClosestByRange(leaders.filter(l => l.fatigue && l.getRangeTo(part) < 8));
+      }
+    } else {
+      if (enemyStillAtStart) {
+        closestSquadLeader = part.findClosestByRange(leaders);
+      } else {
+        closestSquadLeader = part.findClosestByRange(leaders.filter(l => l.getRangeTo(part) < 6));
+      }
+    }
+
+    if (closestSquadLeader && closestSquadLeader.findPathTo(part).length < part.ticksToDecay * 0.8) {
+      const closestSquad = squads.find(s => s.leader?.id === closestSquadLeader?.id);
+
       if (closestSquad) {
         // Assign to squad
         closestSquad.state = "pickup";
@@ -216,9 +129,15 @@ function assignPartPickups(): void {
   }
 }
 
-export function runAttackSquads(enemies: Creep[]): void {
-  const myFlag = getObjectsByPrototype(Flag).find(flag => flag.my);
-  const enemyFlag = getObjectsByPrototype(Flag).find(flag => !flag.my);
+// function assignFlagRunners(enemyFlag: Flag): void {
+//   if (squads.some(s => s.state === "flag")) return;
+
+//   const flagSquad = squads.filter(
+//     s => s.leader && s.leader.hits === s.leader.hitsMax && s.other && s.other.hits === s.other.hitsMax
+//   );
+// }
+
+export function runAttackSquads(friendlies: Creep[], enemies: Creep[], myFlag: Flag, enemyFlag: Flag): void {
   if (!myFlag || !enemyFlag) return;
 
   cleanSquads();
@@ -226,16 +145,32 @@ export function runAttackSquads(enemies: Creep[]): void {
   assignPartPickups();
 
   // Start by only picking up, until enemy actually leaves
-  if (enemyStillAtStart) {
-    if (getTicks() > 420) {
-      enemyStillAtStart = false;
-    } else {
-      enemyStillAtStart = enemies.every(c => c.getRangeTo(enemyFlag) < 10);
-    }
+
+  if (getTicks() > 1500) {
+    enemyStillAtStart = false;
+  } else {
+    enemyStillAtStart = enemies.every(c => c.getRangeTo(enemyFlag) <= 10);
   }
+
+  if (!enemies.length) {
+    console.log("No enemies left, capturing flag");
+    squads.forEach(squad => squad.moveTo(enemyFlag));
+    return;
+  }
+
+  let targetCreep = myFlag.findClosestByRange(enemies);
+  if (targetCreep && getLinearRangeTo(targetCreep, myFlag) > 60) targetCreep = null;
 
   for (const squad of squads) {
     console.log("squad", squad.id, squad.state);
+
+    const inRangeEnemies = enemies.filter(c => c.getRangeTo(squad.leader as Creep) <= 3);
+
+    // Always range attack nearby hostiles
+    squad.rangedAttack(inRangeEnemies);
+
+    // Always heal
+    squad.heal(friendlies);
 
     if (squad.state === "flag") {
       if (squad.isGrouped()) {
@@ -243,32 +178,19 @@ export function runAttackSquads(enemies: Creep[]): void {
       } else {
         squad.regroup();
       }
-      squad.heal();
       continue;
     }
-
-    if (!squad.isFullSquad()) {
-      if (squad.leader) {
-        squad.leader.moveTo(myFlag, { range: 2 });
-        squad.leader.rangedMassAttack();
-      } else if (squad.other) {
-        squad.other.moveTo(myFlag, { range: 2 });
-        squad.other.rangedMassAttack();
-      }
-      continue;
-    }
-
-    // Always heal?
-    squad.heal();
 
     // Switch state
-    if (squad.state === "regroup" && squad.leader.getRangeTo(squad.other) === 1) {
+    if (squad.state === "regroup" && squad.isFullSquad() && squad.leader.getRangeTo(squad.other) === 1) {
       squad.state = "attack";
-    } else if (squad.state !== "regroup" && squad.leader.getRangeTo(squad.other) > 1) {
+    } else if (squad.state !== "regroup" && squad.isFullSquad() && squad.leader.getRangeTo(squad.other) > 1) {
       squad.state = "regroup";
-    } else if (squad.state !== "retreat" && [squad.leader, squad.other].some(c => c.hits < c.hitsMax * 0.6)) {
+    } else if (squad.state !== "retreat" && [squad.leader, squad.other].some(c => c && c.hits < c.hitsMax * 0.9)) {
       squad.state = "retreat";
     } else if (squad.state === "pickup" && !squad.target?.exists) {
+      squad.state = "attack";
+    } else if (squad.state === "retreat" && [squad.leader, squad.other].every(c => !c || c.hits === c.hitsMax)) {
       squad.state = "attack";
     }
 
@@ -278,82 +200,39 @@ export function runAttackSquads(enemies: Creep[]): void {
     }
 
     if (squad.state === "retreat") {
-      squad.flee(enemies);
+      if ([squad.leader, squad.other].some(c => c && hasPart(c, HEAL))) {
+        squad.flee(enemies);
+      }
+      squad.moveTo(myFlag, { range: 6 });
       continue;
     }
 
     if (squad.state === "pickup" && squad.target) {
       squad.moveTo(squad.target);
+      continue;
     }
 
     if (squad.state === "attack") {
-      if (enemyStillAtStart) continue;
+      if (!squad.hasLeader()) {
+        continue;
+      }
 
-      const squadRangeToFlag = squad.leader.getRangeTo(enemyFlag);
+      if (enemyStillAtStart) {
+        squad.flee(enemies);
+        continue;
+      }
 
-      if (squadRangeToFlag > 10) {
-        // Far from flag, attack nearby hostiles or pursue flag
-        const enemiesNearby = squad.leader.findInRange(enemies, 8);
-
-        if (enemiesNearby.length) {
-          // Break off flag pursuit and attack hostiles
-          squad.pursueAttack(enemiesNearby);
-        } else {
-          // Pursue flag
-          squad.rangedAttack(enemiesNearby);
-          squad.moveTo(enemyFlag);
-        }
-      } else {
-        // Near flag, pursue it
-        squad.rangedAttack(enemies);
+      // If we may beat them to their flag, rush it
+      if (squad.leader.getRangeTo(enemyFlag) <= 20 && !enemies.some(e => e.getRangeTo(enemyFlag) <= 20)) {
         squad.moveTo(enemyFlag);
+      }
+
+      if (targetCreep) {
+        // Pursue closest hostile to our flag, we already attack nearby hostiles no matter what above
+        squad.moveTo(targetCreep);
+      } else if (enemies.length) {
+        squad.moveTo(squad.leader.findClosestByRange(enemies) as Creep);
       }
     }
   }
-}
-
-function rangedAttackHostiles(creep: Creep, hostiles: Creep[]): void {
-  const inRange = creep.findInRange(hostiles, 3);
-
-  if (inRange.length === 0) return;
-
-  if (inRange.length >= 2) {
-    creep.rangedMassAttack();
-  } else {
-    const closest = creep.findClosestByRange(inRange) as Creep;
-    if (creep.getRangeTo(closest) <= 3) {
-      creep.rangedAttack(closest);
-    }
-  }
-}
-
-function flee(creep: Creep, targets: GameObject[], range: number): void {
-  const result = searchPath(
-    creep,
-    targets.map(i => ({ pos: i, range })),
-    { flee: true }
-  );
-  if (result.path.length > 0) {
-    const direction = getDirection(result.path[0].x - creep.x, result.path[0].y - creep.y);
-    creep.move(direction);
-  }
-}
-
-function pursueAttack(creep: Creep, enemies: Creep[]): void {
-  const closest = creep.findClosestByRange(enemies);
-  if (!closest) return;
-
-  creep.moveTo(closest);
-
-  const inRange = creep.findInRange(enemies, 3);
-
-  if (inRange.length >= 2) {
-    creep.rangedMassAttack();
-  } else {
-    creep.rangedAttack(closest);
-  }
-}
-
-function moveToCreep(c1: Creep, c2: Creep): CreepMoveReturnCode {
-  return c1.move(getDirection(c2.x - c1.x, c2.y - c1.y));
 }

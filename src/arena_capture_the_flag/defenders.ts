@@ -1,11 +1,25 @@
 import { Creep } from "game/prototypes";
 import { Flag } from "arena";
+import { attackHostiles } from "shared/combat";
+import { getTicks } from "game";
 
-export function runDefenders(defenders: Creep[], hostiles: Creep[], myFlag: Flag): void {
-  const hostilesNearby = myFlag.findInRange(hostiles, 5);
+export function runDefenders(defenders: Creep[], hostiles: Creep[], myFlag: Flag, enemyFlag: Flag): void {
+  const hostilesNearby = myFlag.findInRange(hostiles, 4);
+
+  // Target flag if no hostiles or only stationary defenders left and is late game
+  if (
+    hostiles.length === 0 ||
+    (getTicks() > 1800 && hostiles.length <= 4 && hostiles.every(c => c.getRangeTo(enemyFlag) <= 10))
+  ) {
+    defenders.forEach(c => {
+      c.moveTo(enemyFlag);
+      attackHostiles(c, hostiles);
+    });
+    return;
+  }
 
   if (!hostilesNearby.length) {
-    defenders.forEach(creep => creep.moveTo(myFlag, { range: 3 }));
+    defenders.forEach(creep => creep.moveTo(myFlag, { range: 2 }));
     return;
   }
 
@@ -13,12 +27,6 @@ export function runDefenders(defenders: Creep[], hostiles: Creep[], myFlag: Flag
 
   defenders.forEach(creep => {
     creep.moveTo(target);
-
-    if (creep.getRangeTo(target) === 1) {
-      creep.attack(target);
-    } else {
-      const inRangeTarget = hostilesNearby.find(host => host.getRangeTo(creep) === 1);
-      if (inRangeTarget) creep.attack(inRangeTarget);
-    }
+    attackHostiles(creep, hostilesNearby);
   });
 }

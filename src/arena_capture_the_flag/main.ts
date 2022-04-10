@@ -23,6 +23,7 @@ let attackers: Creep[];
 let defenders: Creep[];
 let enemyCreeps: Creep[];
 let myFlag: Flag;
+let enemyFlag: Flag;
 
 // This is the only exported function from the main module. It is called every tick.
 export function loop(): void {
@@ -34,6 +35,7 @@ export function loop(): void {
     defenders = myCreeps.filter(creep => creep.body.some(part => part.type === ATTACK));
     enemyCreeps = getObjectsByPrototype(Creep).filter(i => !i.my);
     myFlag = getObjectsByPrototype(Flag).find(i => i.my) as Flag;
+    enemyFlag = getObjectsByPrototype(Flag).find(i => !i.my) as Flag;
 
     initAttackSquads(attackers);
   } else {
@@ -42,9 +44,17 @@ export function loop(): void {
     enemyCreeps = enemyCreeps.filter(creep => creep.exists);
   }
 
-  runTowers(myFlag, enemyCreeps);
-  runDefenders(defenders, enemyCreeps, myFlag);
-  runAttackSquads(enemyCreeps);
+  console.log("Creeps:", attackers.length + defenders.length, "vs", enemyCreeps.length);
+  console.log(
+    "Parts:",
+    [...attackers, ...defenders].reduce((sum, c) => sum + c.body.length, 0),
+    "vs",
+    enemyCreeps.reduce((sum, c) => sum + c.body.length, 0)
+  );
+
+  runTowers(myFlag, enemyCreeps, [...attackers, ...defenders]);
+  runDefenders(defenders, enemyCreeps, myFlag, enemyFlag);
+  runAttackSquads([...attackers, ...defenders], enemyCreeps, myFlag, enemyFlag);
 
   isFirstTick = false;
 }
