@@ -51,6 +51,12 @@ export function loop(): void {
     "vs",
     enemyCreeps.reduce((sum, c) => sum + c.body.length, 0)
   );
+  console.log(
+    "Hits:",
+    [...attackers, ...defenders].reduce((sum, c) => sum + c.hits, 0),
+    "vs",
+    enemyCreeps.reduce((sum, c) => sum + c.hits, 0)
+  );
 
   runTowers(myFlag, enemyCreeps, [...attackers, ...defenders]);
   runDefenders(defenders, enemyCreeps, myFlag, enemyFlag);

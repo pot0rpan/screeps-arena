@@ -1,5 +1,5 @@
 import { BodyPart, Flag } from "arena";
-import { getObjectsByPrototype, getTicks } from "game";
+import { getObjectsByPrototype, getTicks, visual } from "game";
 import { ATTACK, HEAL, MOVE, RANGED_ATTACK } from "game/constants";
 import { Creep } from "game/prototypes";
 import { hasPart } from "shared/creep";
@@ -8,6 +8,7 @@ import { Squad } from "./Squad";
 
 let squads: Squad[] = [];
 let enemyStillAtStart = true;
+let reswarm = false;
 
 /** Create initial squads, to be called at start of game */
 export function initAttackSquads(attackers: Creep[]): void {
@@ -144,12 +145,19 @@ export function runAttackSquads(friendlies: Creep[], enemies: Creep[], myFlag: F
 
   assignPartPickups();
 
-  // Start by only picking up, until enemy actually leaves
+  // Start by only picking up, until enemy actually leaves start
+  let wasReswarming = reswarm;
 
   if (getTicks() > 1500) {
-    enemyStillAtStart = false;
+    if (enemyStillAtStart) {
+      enemyStillAtStart = false;
+      reswarm = !wasReswarming && true;
+    }
   } else {
     enemyStillAtStart = enemies.every(c => c.getRangeTo(enemyFlag) <= 10);
+    if (!enemyStillAtStart && !wasReswarming) {
+      reswarm = true;
+    }
   }
 
   if (!enemies.length) {
@@ -157,6 +165,12 @@ export function runAttackSquads(friendlies: Creep[], enemies: Creep[], myFlag: F
     squads.forEach(squad => squad.moveTo(enemyFlag));
     return;
   }
+
+  reswarm = true;
+  // if (reswarm) {
+  reswarm = reswarmSquads(friendlies);
+  // }
+  console.log({ reswarm });
 
   let targetCreep = myFlag.findClosestByRange(enemies);
   if (targetCreep && getLinearRangeTo(targetCreep, myFlag) > 60) targetCreep = null;
@@ -171,6 +185,11 @@ export function runAttackSquads(friendlies: Creep[], enemies: Creep[], myFlag: F
 
     // Always heal
     squad.heal(friendlies);
+
+    // Already moving if regrouping, some squads get skipped
+    if (reswarm && squad.state !== "pickup" && squad.state !== "retreat") {
+      continue;
+    }
 
     if (squad.state === "flag") {
       if (squad.isGrouped()) {
@@ -202,8 +221,9 @@ export function runAttackSquads(friendlies: Creep[], enemies: Creep[], myFlag: F
     if (squad.state === "retreat") {
       if ([squad.leader, squad.other].some(c => c && hasPart(c, HEAL))) {
         squad.flee(enemies);
+      } else {
+        squad.moveTo(myFlag, { range: 6 });
       }
-      squad.moveTo(myFlag, { range: 6 });
       continue;
     }
 
@@ -218,7 +238,7 @@ export function runAttackSquads(friendlies: Creep[], enemies: Creep[], myFlag: F
       }
 
       if (enemyStillAtStart) {
-        squad.flee(enemies);
+        squad.flee(enemies, 8);
         continue;
       }
 
@@ -235,4 +255,36 @@ export function runAttackSquads(friendlies: Creep[], enemies: Creep[], myFlag: F
       }
     }
   }
+}
+
+/** Returns true if we still aren't in position yet */
+function reswarmSquads(friendlies: Creep[]): boolean {
+  const RANGE = 5;
+  let sumX = 0;
+  let sumY = 0;
+
+  const swarmSquads = squads.filter(s => s.state !== "pickup" && s.state !== "retreat");
+  if (!swarmSquads.length) return false;
+
+  for (const squad of swarmSquads) {
+    sumX += squad.leader?.x || 0;
+    sumY += squad.leader?.y || 0;
+  }
+
+  const avgPos = { x: Math.round(sumX / swarmSquads.length), y: Math.round(sumY / swarmSquads.length) };
+  visual.rect({ x: avgPos.x - RANGE - 0.5, y: avgPos.y - RANGE - 0.5 }, RANGE * 2 - 1, RANGE * 2 - 1, {
+    opacity: 0.2,
+    fill: "blue"
+  });
+
+  let ret = false;
+
+  swarmSquads.forEach(squad => {
+    if (squad.leader && squad.leader.getRangeTo(avgPos) > RANGE) {
+      squad.moveTo(avgPos, { range: RANGE });
+      ret = true;
+    }
+  });
+
+  return ret;
 }
