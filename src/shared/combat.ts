@@ -1,4 +1,3 @@
-import { getDirection } from "game";
 import {
   ATTACK,
   ATTACK_POWER,
@@ -14,9 +13,11 @@ import {
   TOWER_OPTIMAL_RANGE,
   TOWER_POWER_ATTACK
 } from "game/constants";
-import { searchPath } from "game/path-finder";
 import { Creep, GameObject, RoomPosition, StructureTower } from "game/prototypes";
+import { getDirection } from "game";
 import { hasPart } from "./creep";
+import { searchPath } from "game/path-finder";
+import _ from "lodash";
 
 export function getMaxHeal(healers: Creep[], creep?: Creep): number {
   let totalHeal = 0;
@@ -84,17 +85,21 @@ export function getMaxTowerDamage(towers: StructureTower[], pos: RoomPosition): 
 export function rangedAttackHostiles(creep: Creep, hostiles: Creep[]): void {
   const inRange = creep.findInRange(hostiles, 3);
 
-  if (inRange.length === 0) return;
-
-  if (inRange.filter(c => c.getRangeTo(creep) <= 2).length > 2) {
+  if (inRange.length === 0 || inRange.find(c => c.getRangeTo(creep) <= 1)) {
     creep.rangedMassAttack();
   } else {
-    // Give slight boost to healers
-    const closest = inRange.sort(
-      (a, b) => a.getRangeTo(creep) - (hasPart(a, HEAL) ? 5 : 0) - (b.getRangeTo(creep) - (hasPart(b, HEAL) ? 5 : 0))
-    )[0];
+    // Target most damaged instead of closest, or closest if all are roughly same hits
+    const byDamage = inRange.sort((a, b) => a.hits - b.hits);
+    const closest =
+      inRange[inRange.length - 1].hits - inRange[0].hits > 100
+        ? byDamage[0]
+        : _.minBy(inRange, a => a.getRangeTo(creep) /* - (hasPart(a, HEAL) ? 5 : 0) */);
+    // // Give slight boost to healers
+    // const closest = inRange.sort(
+    //   (a, b) => a.getRangeTo(creep) - (hasPart(a, HEAL) ? 5 : 0) - (b.getRangeTo(creep) - (hasPart(b, HEAL) ? 5 : 0))
+    // )[0];
     // const closest = creep.findClosestByRange(inRange) as Creep;
-    if (creep.getRangeTo(closest) <= 3) {
+    if (closest && creep.getRangeTo(closest) <= 3) {
       creep.rangedAttack(closest);
     }
   }
@@ -145,7 +150,8 @@ export function moveToCreep(c1: Creep, c2: Creep): CreepMoveReturnCode {
   return c1.move(getDirection(c2.x - c1.x, c2.y - c1.y));
 }
 
-export function healCreeps(creep: Creep, creeps: Creep[]) {
+export function healCreeps(creep: Creep, creeps: Creep[]): void {
+  const HEAL_BUFF = 300;
   if (!creep) return;
 
   const inRangeCreeps = creeps.filter(c => c.getRangeTo(creep) <= 3);
@@ -162,7 +168,7 @@ export function healCreeps(creep: Creep, creeps: Creep[]) {
     return;
   }
 
-  const mostDamaged = damagedInRangeCreeps.sort((a, b) => a.hits - b.hits)[0];
+  const mostDamaged = _.minBy(damagedInRangeCreeps, a => a.hits - (hasPart(a, HEAL, true) ? HEAL_BUFF : 0)) as Creep;
 
   if (creep.getRangeTo(mostDamaged) <= 1) {
     creep.heal(mostDamaged);

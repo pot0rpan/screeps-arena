@@ -38,7 +38,7 @@ module.exports = {
     "@typescript-eslint/consistent-type-definitions": "error",
     "@typescript-eslint/explicit-function-return-type": "off",
     "@typescript-eslint/explicit-member-accessibility": [
-      "error",
+      "warn",
       {
         accessibility: "explicit"
       }
@@ -63,7 +63,7 @@ module.exports = {
     "max-classes-per-file": ["error", 1],
     "new-parens": "off",
     "newline-per-chained-call": "off",
-    "no-bitwise": "error",
+    "no-bitwise": "off",
     "no-caller": "error",
     "no-cond-assign": "error",
     "no-console": "off",

@@ -15,6 +15,8 @@ export function runTowers(myFlag: Flag, enemies: Creep[], friendlies: Creep[]): 
 
   const fullTowers = towers.filter(tower => tower.store.energy >= 10);
 
+  if (!fullTowers.length) return;
+
   const enemyWeCanDamage = enemies.find(
     enemy => enemy.getRangeTo(myFlag) <= 5 && getMaxHeal(enemies, enemy) < getMaxTowerDamage(fullTowers, enemy)
   );
@@ -22,20 +24,22 @@ export function runTowers(myFlag: Flag, enemies: Creep[], friendlies: Creep[]): 
   if (enemyWeCanDamage) {
     towers.forEach(tower => tower.attack(enemyWeCanDamage));
   } else {
+    const fullerTowers = towers.filter(t => t.store.energy >= 30);
+    if (!fullTowers.length) return;
+
     const needsHelp = friendlies.find(c => {
       return (
         c.hits < c.hitsMax &&
         towers.some(t => t.getRangeTo(c) <= TOWER_RANGE) &&
-        !hasPart(c, HEAL) &&
         !c.findInRange(
-          friendlies.filter(f => f.id !== c.id && hasPart(c, HEAL)),
+          friendlies.filter(f => hasPart(f, HEAL)),
           1
         ).length
       );
     });
 
     if (needsHelp) {
-      towers.forEach(t => t.heal(needsHelp));
+      fullerTowers.forEach(t => t.heal(needsHelp));
     }
   }
 }

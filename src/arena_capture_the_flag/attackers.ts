@@ -1,15 +1,39 @@
-/* eslint-disable no-bitwise */
+import { ATTACK, HEAL, MOVE, RANGED_ATTACK, TERRAIN_SWAMP, TERRAIN_WALL } from "game/constants";
 import { BodyPart, Flag } from "arena";
-import { getObjectsByPrototype, getTicks, visual } from "game";
-import { ATTACK, HEAL, MOVE, RANGED_ATTACK } from "game/constants";
-import { Creep } from "game/prototypes";
-import { hasPart } from "shared/creep";
-import { getLinearRangeTo } from "shared/position";
+import { Creep, RoomPosition, StructureTower } from "game/prototypes";
+import { getAdjacentPositions, getLinearRangeTo } from "shared/position";
+import { getObjectsByPrototype, getTerrainAt, getTicks, visual } from "game";
 import { Squad } from "./Squad";
+import _ from "lodash";
+import { hasPart } from "shared/creep";
+import { CostMatrix } from "game/path-finder";
 
 let squads: Squad[] = [];
 let enemyStillAtStart = true;
-const reswarm = 0;
+let baseCm: CostMatrix = null!;
+
+const PICKUP_RANGE = 6;
+
+function initCm(): void {
+  if (!baseCm) {
+    baseCm = new CostMatrix();
+
+    for (const t of getObjectsByPrototype(StructureTower)) {
+      if (!t.my) baseCm.set(t.x, t.y, 0x255);
+    }
+
+    for (let x = 0; x < 100; x++) {
+      for (let y = 0; y < 100; y++) {
+        const terr = getTerrainAt({ x, y });
+        if (terr === TERRAIN_WALL) {
+          baseCm.set(x, y, 0x255);
+        } else if (terr === TERRAIN_SWAMP) {
+          baseCm.set(x, y, 0x200);
+        }
+      }
+    }
+  }
+}
 
 /** Create initial squads, to be called at start of game */
 export function initAttackSquads(attackers: Creep[]): void {
@@ -93,7 +117,8 @@ function cleanSquads(): void {
 
 const assignedParts: Record<string, number> = {};
 
-function assignPartPickups(): void {
+function assignPartPickups(enemies: Creep[]): void {
+  // Don't assign too many pickup squads
   if (squads.filter(s => s.state === "pickup").length >= Math.floor(squads.length / 2)) {
     return;
   }
@@ -106,19 +131,23 @@ function assignPartPickups(): void {
     if (assignedParts[part.id]) continue;
 
     let closestSquadLeader: Creep | null = null;
-    const leaders = squads.filter(s => s.state !== "pickup").map(s => s.leader as Creep);
+    const leaders = squads
+      .filter(s => s.state !== "pickup" && !s.findInRange(enemies, 5).length)
+      .map(s => s.leader as Creep);
 
     if (part.type === MOVE) {
       if (enemyStillAtStart) {
         closestSquadLeader = part.findClosestByRange(leaders);
       } else {
-        closestSquadLeader = part.findClosestByRange(leaders.filter(l => l.fatigue && l.getRangeTo(part) < 8));
+        closestSquadLeader = part.findClosestByRange(
+          leaders.filter(l => l.fatigue && l.getRangeTo(part) < PICKUP_RANGE)
+        );
       }
     } else {
       if (enemyStillAtStart) {
         closestSquadLeader = part.findClosestByRange(leaders);
       } else {
-        closestSquadLeader = part.findClosestByRange(leaders.filter(l => l.getRangeTo(part) < 6));
+        closestSquadLeader = part.findClosestByRange(leaders.filter(l => l.getRangeTo(part) < PICKUP_RANGE));
       }
     }
 
@@ -135,6 +164,43 @@ function assignPartPickups(): void {
   }
 }
 
+const FLAG_ATTEMPT_TICKS = 700;
+const MAX_FLAG_ATTEMPTS = 2;
+let lastFlagAttempt = -550;
+let numFlagAttempts = 0;
+
+function assignFlagRunners(enemyFlag: Flag, enemies: Creep[]): void {
+  console.log("Last flag rush:", getTicks() - lastFlagAttempt, " Attempts:", numFlagAttempts, "of", MAX_FLAG_ATTEMPTS);
+
+  if (numFlagAttempts >= MAX_FLAG_ATTEMPTS) return;
+
+  // Don't let all creeps get killed due to failed flag runs unless very late game
+  if (getTicks() < 1850 && getTicks() - lastFlagAttempt < FLAG_ATTEMPT_TICKS) return;
+
+  // Only 1 flag runner squad at a time
+  if (squads.some(s => s.state === "flag")) return;
+
+  // Don't rush too early, but try to rush if we find an opening
+  if ((getTicks() < 1850 || enemies.length > 2) && enemies.some(e => e.getRangeTo(enemyFlag) <= 20)) {
+    return;
+  }
+
+  const potentialSquads = squads.filter(
+    s =>
+      (!s.leader || !s.leader.fatigue) &&
+      (!s.other || !s.other.fatigue) &&
+      (hasPart(s.leader, HEAL) || _.sumBy(s.other?.body, part => (part.type === HEAL && part.hits ? 1 : 0)) >= 3)
+  );
+
+  const closestSquad = potentialSquads.sort((a, b) => a.getRangeTo(enemyFlag) - b.getRangeTo(enemyFlag))[0];
+
+  if (closestSquad) {
+    closestSquad.state = "flag";
+    lastFlagAttempt = getTicks();
+    numFlagAttempts++;
+  }
+}
+
 // function assignFlagRunners(enemyFlag: Flag): void {
 //   if (squads.some(s => s.state === "flag")) return;
 
@@ -148,17 +214,27 @@ let reswarmCount = 0;
 export function runAttackSquads(friendlies: Creep[], enemies: Creep[], myFlag: Flag, enemyFlag: Flag): void {
   if (!myFlag || !enemyFlag) return;
 
-  cleanSquads();
+  initCm();
 
-  assignPartPickups();
+  // Squad ID visual
+  squads.forEach(
+    s =>
+      s.leader?.x &&
+      s.leader.y &&
+      visual.text(s.id.toString(), s.leader, { font: 0.5, color: s.state === "retreat" ? "orange" : undefined })
+  );
+
+  cleanSquads();
+  if (getTicks() < 1500) {
+    assignPartPickups(enemies);
+  }
+  assignFlagRunners(enemyFlag, enemies);
 
   // Start by only picking up, until enemy actually leaves start
   if (getTicks() > 1500) {
-    if (enemyStillAtStart) {
-      enemyStillAtStart = false;
-    }
+    enemyStillAtStart = false;
   } else {
-    enemyStillAtStart = enemies.every(c => c.getRangeTo(enemyFlag) <= 12);
+    enemyStillAtStart = enemies.filter(c => c.getRangeTo(enemyFlag) > 12).length <= 1;
   }
 
   if (!enemies.length) {
@@ -167,11 +243,37 @@ export function runAttackSquads(friendlies: Creep[], enemies: Creep[], myFlag: F
     return;
   }
 
+  let targetCreep = myFlag.findClosestByRange(enemies);
+
   let reswarming = false;
-  if (enemies.find(c => c.getRangeTo(myFlag) <= 15)) {
+  const closestFriendlyToFlag = _.minBy(
+    friendlies.filter(f => hasPart(f, RANGED_ATTACK) || hasPart(f, HEAL)),
+    f => f.getRangeTo(myFlag)
+  )?.getRangeTo(myFlag);
+  const closestEnemyToFlag = _.minBy(enemies, e => e.getRangeTo(myFlag))?.getRangeTo(myFlag);
+  const minDistance = friendlies.reduce(
+    (min1, f) =>
+      Math.min(
+        min1,
+        enemies.reduce((min2, e) => Math.min(min2, e.getRangeTo(f)), Infinity)
+      ),
+    Infinity
+  );
+
+  if (
+    closestEnemyToFlag &&
+    closestFriendlyToFlag &&
+    closestEnemyToFlag < 50 &&
+    (minDistance > 5 || closestEnemyToFlag < closestFriendlyToFlag + 5)
+  ) {
+    console.log("RETREAT!!!");
+    reswarmCount = 0;
+  } else if (squadsAreSwarmed()) {
+    reswarmCount = 0;
+  } else if (minDistance > 15) {
     reswarmCount = 0;
   } else {
-    reswarming = reswarmSquads(reswarmCount);
+    reswarming = reswarmSquads(reswarmCount, myFlag, enemyStillAtStart ? null : targetCreep);
     if (reswarming) {
       reswarmCount++;
     } else {
@@ -179,10 +281,14 @@ export function runAttackSquads(friendlies: Creep[], enemies: Creep[], myFlag: F
     }
   }
 
-  console.log({ reswarm: reswarmCount });
+  if (targetCreep && getLinearRangeTo(targetCreep, myFlag) > 60) {
+    targetCreep = null;
+  }
+  if (!targetCreep) {
+    targetCreep = squads.find(s => s.leader && s.state !== "retreat")?.leader?.findClosestByRange(enemies) || null;
+  }
 
-  let targetCreep = myFlag.findClosestByRange(enemies);
-  if (targetCreep && getLinearRangeTo(targetCreep, myFlag) > 60) targetCreep = null;
+  console.log({ reswarm: reswarmCount });
 
   for (const squad of squads) {
     console.log("squad", squad.id, squad.state);
@@ -195,14 +301,25 @@ export function runAttackSquads(friendlies: Creep[], enemies: Creep[], myFlag: F
     // Always heal
     squad.heal(friendlies);
 
-    // Already moving if regrouping, some squads get skipped
-    if (reswarming && squad.state !== "pickup" && squad.state !== "retreat") {
+    // Already moving if regrouping and attacking, otherwise let state-specific moves happen
+    if (reswarming && squad.state === "attack") {
       continue;
     }
 
     if (squad.state === "flag") {
+      if (squad.leader) visual.line(squad.leader, enemyFlag, { color: "purple", opacity: 0.5 });
+
+      if (enemyFlag.findInRange(enemies, 20).length > 2 && squad.getRangeTo(enemyFlag) > 5) {
+        squad.state = "attack";
+      }
+
+      const cm = baseCm.clone();
+
+      // Avoid hostiles
+      enemies.forEach(e => getAdjacentPositions(e, 5).forEach(pos => cm.set(pos.x, pos.y, 0x200)));
+
       if (squad.isGrouped()) {
-        squad.moveTo(enemyFlag);
+        squad.moveTo(enemyFlag, { costMatrix: baseCm });
       } else {
         squad.regroup();
       }
@@ -216,7 +333,10 @@ export function runAttackSquads(friendlies: Creep[], enemies: Creep[], myFlag: F
       squad.state = "regroup";
     } else if (squad.state !== "retreat" && [squad.leader, squad.other].some(c => c && c.hits < c.hitsMax * 0.9)) {
       squad.state = "retreat";
-    } else if (squad.state === "pickup" && !squad.target?.exists) {
+    } else if (
+      squad.state === "pickup" &&
+      (!squad.target?.exists || (!enemyStillAtStart && squad.getRangeTo(squad.target) > PICKUP_RANGE))
+    ) {
       squad.state = "attack";
     } else if (squad.state === "retreat" && [squad.leader, squad.other].every(c => !c || c.hits === c.hitsMax)) {
       squad.state = "attack";
@@ -228,15 +348,30 @@ export function runAttackSquads(friendlies: Creep[], enemies: Creep[], myFlag: F
     }
 
     if (squad.state === "retreat") {
-      if ([squad.leader, squad.other].some(c => c && hasPart(c, HEAL))) {
-        squad.flee(enemies);
-      } else {
-        squad.moveTo(myFlag, { range: 6 });
+      // If friendlies have HEAL parts, stay near them, otherwise retreat for flag for tower healing
+      // if (squads.some(s => (s.leader && hasPart(s.leader, HEAL)) || (s.other && hasPart(s.other, HEAL)))) {
+      //   if (squad.findInRange(enemies, 3).length) {
+      //     squad.flee(enemies, 4);
+      //   } else if (targetCreep) {
+      //     squad.moveTo(targetCreep);
+      //   }
+      // } else {
+      //   squad.moveTo(myFlag, { range: 6 });
+      // }
+
+      if (
+        squad.findInRange(enemies, 4).length ||
+        !squads.some(s => (s.leader && hasPart(s.leader, HEAL)) || (s.other && hasPart(s.other, HEAL)))
+      ) {
+        squad.moveTo(myFlag, { range: 5 });
+      } else if (targetCreep) {
+        squad.moveTo(targetCreep);
       }
       continue;
     }
 
     if (squad.state === "pickup" && squad.target) {
+      if (squad.leader) visual.line(squad.leader, squad.target, { color: "white", opacity: 0.5 });
       squad.moveTo(squad.target);
       continue;
     }
@@ -247,32 +382,48 @@ export function runAttackSquads(friendlies: Creep[], enemies: Creep[], myFlag: F
       }
 
       if (enemyStillAtStart) {
-        squad.flee(enemies, 8);
+        squad.flee(enemies, 12);
         continue;
       }
 
       // If we may beat them to their flag, rush it
-      if (squad.leader.getRangeTo(enemyFlag) <= 20 && !enemies.some(e => e.getRangeTo(enemyFlag) <= 20)) {
+      if (squad.getRangeTo(enemyFlag) <= 20 && !enemies.some(e => e.getRangeTo(enemyFlag) <= 30)) {
         squad.moveTo(enemyFlag);
+        visual.line(squad.leader, enemyFlag, { color: "red", opacity: 0.5 });
+      }
+
+      // Wait a bit to defend against rushes
+      if (
+        getTicks() < 60 &&
+        ((targetCreep && targetCreep.getRangeTo(myFlag) > 20) ||
+          (enemies.length && (squad.leader.findClosestByRange(enemies) as Creep).getRangeTo(myFlag) > 20))
+      ) {
+        return;
       }
 
       if (targetCreep) {
         // Pursue closest hostile to our flag, we already attack nearby hostiles no matter what above
-        squad.moveTo(targetCreep);
+        squad.moveTo(targetCreep, { swampCost: 0xff });
+        visual.line(squad.leader, targetCreep, { color: "red", opacity: 0.5 });
       } else if (enemies.length) {
-        squad.moveTo(squad.leader.findClosestByRange(enemies) as Creep);
+        const closeTarget = squad.leader.findClosestByRange(enemies) as Creep;
+        squad.moveTo(closeTarget, { swampCost: 0xff });
+        visual.line(squad.leader, closeTarget, { color: "red", opacity: 0.5 });
       }
     }
   }
 }
 
+const SWARM_RANGE = 2;
+
 /** Returns true if we still aren't in position yet */
-function reswarmSquads(separatedCount: number): boolean {
-  const RANGE = 4 + Math.floor(separatedCount >> 2);
+function reswarmSquads(separatedCount: number, myFlag: Flag, targetPos?: RoomPosition | null): boolean {
+  const TARGET_WEIGHT = 1;
+  const RANGE = SWARM_RANGE + Math.floor(separatedCount >> 3);
   let sumX = 0;
   let sumY = 0;
 
-  const swarmSquads = squads.filter(s => s.state !== "pickup" && s.state !== "retreat");
+  const swarmSquads = squads.filter(s => s.state !== "pickup" && s.state !== "flag");
   if (!swarmSquads.length) return false;
 
   for (const squad of swarmSquads) {
@@ -280,20 +431,76 @@ function reswarmSquads(separatedCount: number): boolean {
     sumY += squad.leader?.y || 0;
   }
 
-  const avgPos = { x: Math.round(sumX / swarmSquads.length), y: Math.round(sumY / swarmSquads.length) };
-  visual.rect({ x: avgPos.x - RANGE - 0.5, y: avgPos.y - RANGE - 0.5 }, RANGE * 2 - 1, RANGE * 2 - 1, {
-    opacity: 0.2,
-    fill: "blue"
+  let denominator = swarmSquads.length;
+
+  if (targetPos) {
+    for (let i = 0; i < TARGET_WEIGHT; i++) {
+      sumX += targetPos.x;
+      sumY += targetPos.y;
+      denominator++;
+    }
+  }
+
+  let avgPos = { x: Math.round(sumX / denominator), y: Math.round(sumY / denominator) };
+
+  // Find closest non-swamp/wall pos to target pos
+  let iterations = 0;
+  while (getTerrainAt(avgPos) > 0) {
+    iterations++;
+    const adjacentPositions = getAdjacentPositions(avgPos, 1 + iterations);
+
+    const openPos = adjacentPositions.find(pos => getTerrainAt(pos) === 0);
+    if (openPos) {
+      avgPos = openPos;
+      break;
+    }
+
+    // Pick closest adjacent pos to our flag
+    avgPos = myFlag.findClosestByRange(adjacentPositions) || avgPos;
+  }
+
+  visual.rect({ x: avgPos.x - RANGE - 0.5, y: avgPos.y - RANGE - 0.5 }, RANGE * 2 + 1, RANGE * 2 + 1, {
+    opacity: 0.25,
+    fill: "green"
   });
+  visual.text(iterations.toString(), avgPos, { font: 0.6, opacity: 0.5 });
 
   let ret = false;
 
   swarmSquads.forEach(squad => {
-    if (squad.leader && squad.leader.getRangeTo(avgPos) > RANGE) {
-      squad.moveTo(avgPos, { range: RANGE });
+    if (
+      squad.leader &&
+      squad.getRangeTo(avgPos) > RANGE &&
+      // squad.state !== "retreat" &&
+      squad.state !== "regroup"
+    ) {
       ret = true;
     }
   });
 
+  if (ret) {
+    swarmSquads.forEach(
+      squad => squad.state !== "regroup" && squad.moveTo(avgPos, { range: squad.getRangeTo(avgPos) > 4 ? 3 : 1 })
+    );
+  }
+
   return ret;
+}
+
+function squadsAreSwarmed(): boolean {
+  const BUFFER = 2.2;
+
+  for (const s1 of squads) {
+    if (s1.state === "pickup" || s1.state === "flag") continue;
+    for (const s2 of squads) {
+      if (s2.state === "pickup" || s2.state === "flag") continue;
+      if (!s1.leader || !s2.leader || s1.leader.id === s2.leader.id) continue;
+      if (s1.getRangeTo(s2.leader) > SWARM_RANGE * BUFFER) {
+        visual.line(s1.leader, s2.leader, { color: "orange", opacity: 0.5 });
+        return false;
+      }
+    }
+  }
+
+  return true;
 }

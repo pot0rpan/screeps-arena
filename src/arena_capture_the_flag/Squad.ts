@@ -1,9 +1,11 @@
+import { Creep, Id, RoomPosition } from "game/prototypes";
+import { CreepMoveReturnCode, HEAL, OK, TERRAIN_WALL } from "game/constants";
+import { flee, healCreeps, moveToCreep, pursueAttack, rangedAttackHostiles } from "shared/combat";
 import { BodyPart } from "arena";
-import { HEAL, CreepMoveReturnCode } from "game/constants";
-import { MoveToOpts } from "game/path-finder";
-import { Creep, RoomPosition } from "game/prototypes";
-import { pursueAttack, moveToCreep, flee, rangedAttackHostiles, healCreeps } from "shared/combat";
+import { CostMatrix, MoveToOpts } from "game/path-finder";
 import { hasPart } from "shared/creep";
+import { getTerrainAt } from "game";
+import { getAdjacentPositions } from "shared/position";
 
 type SquadState = "regroup" | "attack" | "retreat" | "pickup" | "flag";
 
@@ -14,6 +16,8 @@ type FullSquad = PartialSquad & {
 type PartialSquad = Squad & {
   leader: Creep;
 };
+
+const SWAMP_COST = 15;
 
 // eslint-disable-next-line no-underscore-dangle
 function* _squadIdGen() {
@@ -59,7 +63,7 @@ export class Squad {
     moveToCreep(this.other, this.leader);
   }
 
-  public flee(enemies: Creep[], range = 5) {
+  public flee(enemies: Creep[], range = 5): void {
     if (this.isFatigued()) return;
 
     if (this.other) {
@@ -72,7 +76,7 @@ export class Squad {
     }
   }
 
-  public heal(allFriendlies: Creep[]) {
+  public heal(allFriendlies: Creep[]): void {
     const leaderCanHeal = !!this.leader && hasPart(this.leader, HEAL);
     const otherCanHeal = !!this.other && hasPart(this.other, HEAL);
     const leaderIsDamaged = !!this.leader && this.leader.hits < this.leader.hitsMax;
@@ -128,6 +132,42 @@ export class Squad {
     healCreeps(this.other, allFriendlies);
   }
 
+  public getCreeps(): Creep[] {
+    const creeps: Creep[] = [];
+
+    if (this.leader) creeps.push(this.leader);
+    if (this.other) creeps.push(this.other);
+
+    return creeps;
+  }
+
+  public getRangeTo(target: RoomPosition): number {
+    const creeps = this.getCreeps();
+
+    if (!creeps.length) return Infinity;
+
+    return Math.min(...creeps.map(c => c.getRangeTo(target)));
+  }
+
+  public findInRange<T extends RoomPosition>(targets: T[], range: number): T[] {
+    const creeps = this.getCreeps();
+    const inRangeSet = new Set<number>();
+    const inRange: T[] = [];
+
+    const encodePos = (pos: RoomPosition): number => pos.x * 100 + pos.y;
+
+    for (const creep of creeps) {
+      creep.findInRange(targets, range).forEach(t => {
+        if (!inRangeSet.has(encodePos(t))) {
+          inRangeSet.add(encodePos(t));
+          inRange.push(t);
+        }
+      });
+    }
+
+    return inRange;
+  }
+
   public moveTo(target: RoomPosition, opts?: MoveToOpts | undefined): CreepMoveReturnCode | -2 | -7 | undefined {
     if (!this.leader) return;
     if (this.isFatigued()) return;
@@ -136,7 +176,10 @@ export class Squad {
       moveToCreep(this.other, this.leader);
     }
 
-    return this.leader.moveTo(target, opts);
+    return this.leader.moveTo(
+      target,
+      Object.assign<MoveToOpts, MoveToOpts | undefined>({ swampCost: SWAMP_COST }, opts)
+    );
   }
 
   public isGrouped(): boolean {
@@ -150,7 +193,7 @@ export class Squad {
     this.other.moveTo(this.leader);
   }
 
-  public rangedAttack(hostiles: Creep[]) {
+  public rangedAttack(hostiles: Creep[]): void {
     if (this.leader) {
       rangedAttackHostiles(this.leader, hostiles);
     }
