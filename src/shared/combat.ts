@@ -151,7 +151,7 @@ export function moveToCreep(c1: Creep, c2: Creep): CreepMoveReturnCode {
 }
 
 export function healCreeps(creep: Creep, creeps: Creep[]): void {
-  const HEAL_BUFF = 300;
+  const HEAL_BUFF = 500;
   if (!creep) return;
 
   const inRangeCreeps = creeps.filter(c => c.getRangeTo(creep) <= 3);

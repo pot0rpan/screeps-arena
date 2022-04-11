@@ -77,6 +77,8 @@ export class Squad {
   }
 
   public heal(allFriendlies: Creep[]): void {
+    const HEAL_SELFISHLY = 0.6;
+
     const leaderCanHeal = !!this.leader && hasPart(this.leader, HEAL);
     const otherCanHeal = !!this.other && hasPart(this.other, HEAL);
     const leaderIsDamaged = !!this.leader && this.leader.hits < this.leader.hitsMax;
@@ -93,7 +95,9 @@ export class Squad {
         } else {
           healCreeps(this.leader, allFriendlies);
         }
-      } else if (this.other && otherCanHeal) {
+      }
+
+      if (this.other && otherCanHeal) {
         if (otherIsDamaged) {
           this.other.heal(this.other);
         } else if (this.leader && leaderIsDamaged) {
@@ -102,6 +106,7 @@ export class Squad {
           healCreeps(this.other, allFriendlies);
         }
       }
+
       return;
     }
 
@@ -109,23 +114,23 @@ export class Squad {
     if (leaderIsDamaged || otherIsDamaged) {
       let mostDamaged: Creep | null = null;
 
-      if (leaderIsDamaged) {
+      if (leaderIsDamaged && this.leader.hits < this.leader.hitsMax * HEAL_SELFISHLY) {
         mostDamaged = this.leader;
-      } else if (otherIsDamaged) {
+      } else if (otherIsDamaged && this.other.hits < this.other.hitsMax * HEAL_SELFISHLY) {
         mostDamaged = this.other;
       }
 
-      if (!mostDamaged) return;
+      if (mostDamaged) {
+        if (leaderCanHeal) {
+          this.leader.heal(mostDamaged);
+        }
 
-      if (leaderCanHeal) {
-        this.leader.heal(mostDamaged);
+        if (otherCanHeal) {
+          this.other.heal(mostDamaged);
+        }
+
+        return;
       }
-
-      if (otherCanHeal) {
-        this.other.heal(mostDamaged);
-      }
-
-      return;
     }
 
     healCreeps(this.leader, allFriendlies);
@@ -168,15 +173,23 @@ export class Squad {
     return inRange;
   }
 
-  public moveTo(target: RoomPosition, opts?: MoveToOpts | undefined): CreepMoveReturnCode | -2 | -7 | undefined {
+  public moveTo(
+    target: RoomPosition,
+    opts?: MoveToOpts | undefined,
+    reverse = false
+  ): CreepMoveReturnCode | -2 | -7 | undefined {
     if (!this.leader) return;
     if (this.isFatigued()) return;
 
     if (this.other) {
-      moveToCreep(this.other, this.leader);
+      if (reverse) {
+        moveToCreep(this.leader, this.other);
+      } else {
+        moveToCreep(this.other, this.leader);
+      }
     }
 
-    return this.leader.moveTo(
+    return (reverse && this.other ? this.other : this.leader).moveTo(
       target,
       Object.assign<MoveToOpts, MoveToOpts | undefined>({ swampCost: SWAMP_COST }, opts)
     );

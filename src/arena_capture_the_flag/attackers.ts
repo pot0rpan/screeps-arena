@@ -28,7 +28,7 @@ function initCm(): void {
         if (terr === TERRAIN_WALL) {
           baseCm.set(x, y, 0x255);
         } else if (terr === TERRAIN_SWAMP) {
-          baseCm.set(x, y, 0x200);
+          baseCm.set(x, y, 50);
         }
       }
     }
@@ -331,7 +331,7 @@ export function runAttackSquads(friendlies: Creep[], enemies: Creep[], myFlag: F
       squad.state = "attack";
     } else if (squad.state !== "regroup" && squad.isFullSquad() && squad.leader.getRangeTo(squad.other) > 1) {
       squad.state = "regroup";
-    } else if (squad.state !== "retreat" && [squad.leader, squad.other].some(c => c && c.hits < c.hitsMax * 0.9)) {
+    } else if (squad.state !== "retreat" && [squad.leader, squad.other].some(c => c && c.hits < c.hitsMax * 0.8)) {
       squad.state = "retreat";
     } else if (
       squad.state === "pickup" &&
@@ -360,12 +360,12 @@ export function runAttackSquads(friendlies: Creep[], enemies: Creep[], myFlag: F
       // }
 
       if (
-        squad.findInRange(enemies, 4).length ||
+        squad.findInRange(enemies, 3).length ||
         !squads.some(s => (s.leader && hasPart(s.leader, HEAL)) || (s.other && hasPart(s.other, HEAL)))
       ) {
-        squad.moveTo(myFlag, { range: 5 });
+        squad.moveTo(myFlag, { range: 5 }, true);
       } else if (targetCreep) {
-        squad.moveTo(targetCreep);
+        squad.moveTo(targetCreep, undefined, true);
       }
       continue;
     }
@@ -398,7 +398,7 @@ export function runAttackSquads(friendlies: Creep[], enemies: Creep[], myFlag: F
         ((targetCreep && targetCreep.getRangeTo(myFlag) > 20) ||
           (enemies.length && (squad.leader.findClosestByRange(enemies) as Creep).getRangeTo(myFlag) > 20))
       ) {
-        return;
+        continue;
       }
 
       if (targetCreep) {
