@@ -3,6 +3,13 @@ import { Flag } from "arena";
 import { attackHostiles } from "shared/combat";
 import { getTicks } from "game";
 
+export function runHealDefender(defenders: Creep[], myFlag: Flag): void {
+  defenders.forEach(c => {
+    c.heal(c);
+    c.moveTo(myFlag);
+  });
+}
+
 export function runDefenders(defenders: Creep[], hostiles: Creep[], myFlag: Flag, enemyFlag: Flag): void {
   const hostilesNearby = myFlag.findInRange(hostiles, 4);
 

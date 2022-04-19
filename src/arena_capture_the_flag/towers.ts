@@ -9,7 +9,9 @@ import { hasPart } from "shared/creep";
 let towers: StructureTower[] = [];
 
 export function runTowers(myFlag: Flag, enemies: Creep[], friendlies: Creep[]): void {
-  if (!towers.length) {
+  if (towers.length) {
+    towers = towers.filter(t => t.exists);
+  } else {
     towers = getObjectsByPrototype(StructureTower).filter(tower => tower.my);
   }
 

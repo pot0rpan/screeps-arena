@@ -2,10 +2,13 @@ import { Creep, Id, RoomPosition } from "game/prototypes";
 import { CreepMoveReturnCode, HEAL, OK, TERRAIN_WALL } from "game/constants";
 import { flee, healCreeps, moveToCreep, pursueAttack, rangedAttackHostiles } from "shared/combat";
 import { BodyPart } from "arena";
-import { CostMatrix, MoveToOpts } from "game/path-finder";
+import { CostMatrix, MoveToOpts, searchPath } from "game/path-finder";
 import { hasPart } from "shared/creep";
-import { getTerrainAt } from "game";
+import { getDirection, getTerrainAt } from "game";
 import { getAdjacentPositions } from "shared/position";
+import { getBaseCostMatrix } from "./movement";
+import { Visual } from "game/visual";
+import { getObjectsByPrototype } from "game/utils";
 
 type SquadState = "regroup" | "attack" | "retreat" | "pickup" | "flag";
 
@@ -37,7 +40,7 @@ export class Squad {
   public state: SquadState;
   public target?: BodyPart;
 
-  public constructor(leader: Creep, other: Creep) {
+  public constructor(leader: Creep, other?: Creep) {
     this.leader = leader;
     this.other = other;
     this.id = genSquadId.next().value as number;
@@ -178,21 +181,69 @@ export class Squad {
     opts?: MoveToOpts | undefined,
     reverse = false
   ): CreepMoveReturnCode | -2 | -7 | undefined {
-    if (!this.leader) return;
-    if (this.isFatigued()) return;
+    const CREEP_COST = 5;
 
-    if (this.other) {
-      if (reverse) {
-        moveToCreep(this.leader, this.other);
-      } else {
-        moveToCreep(this.other, this.leader);
-      }
+    if (!this.leader) {
+      console.log("Can't move squad", this.id, "no leader");
+      return;
     }
 
-    return (reverse && this.other ? this.other : this.leader).moveTo(
-      target,
-      Object.assign<MoveToOpts, MoveToOpts | undefined>({ swampCost: SWAMP_COST }, opts)
-    );
+    opts = Object.assign<MoveToOpts, MoveToOpts | undefined>({ swampCost: SWAMP_COST }, opts);
+    let costMatrix = opts?.costMatrix;
+
+    // If no cost matrix provided, fill in all friendlies except this squad
+    if (!costMatrix) {
+      costMatrix = getBaseCostMatrix();
+      getObjectsByPrototype(Creep).forEach(
+        c => c.id !== this.leader?.id && c.id !== this.other?.id && costMatrix?.set(c.x, c.y, 200)
+      );
+      opts.costMatrix = costMatrix;
+    }
+
+    if (this.isFatigued()) {
+      if (this.leader) costMatrix.set(this.leader.x, this.leader.y, CREEP_COST);
+      if (this.other) costMatrix.set(this.other.x, this.other.y, CREEP_COST);
+      return;
+    }
+
+    let leader = this.leader;
+    let follower = this.other;
+
+    if (reverse && this.other) {
+      leader = this.other;
+      follower = this.leader;
+    }
+
+    const ret = searchPath(leader, target, opts);
+
+    if (follower) {
+      moveToCreep(follower, leader);
+      costMatrix.set(leader.x, leader.y, CREEP_COST);
+    }
+
+    if (ret.incomplete) {
+      console.log("incomplete path for squad", this.id);
+      if (follower) {
+        costMatrix.set(follower.x, follower.y, CREEP_COST);
+      }
+      return;
+    }
+
+    if (!ret.path.length) {
+      costMatrix.set(this.leader.x, this.leader.y, CREEP_COST);
+      if (follower) costMatrix.set(follower.x, follower.y, CREEP_COST);
+
+      return 0;
+    }
+
+    const leaderTargetPos = ret.path[0];
+    leader && new Visual().line(leader, leaderTargetPos, { color: "blue", opacity: 0.6 });
+    const leaderMoveDir = getDirection(leaderTargetPos.x - leader.x, leaderTargetPos.y - leader.y);
+    leader.move(leaderMoveDir);
+    costMatrix.set(leaderTargetPos.x, leaderTargetPos.y, CREEP_COST);
+    return 0;
+
+    // return pathFrom.moveTo(target, opts);
   }
 
   public isGrouped(): boolean {
