@@ -1,9 +1,9 @@
-import { Creep, StructureTower } from "game/prototypes";
-import { getMaxHeal, getMaxTowerDamage } from "shared/combat";
 import { Flag } from "arena";
 import { getObjectsByPrototype } from "game";
-import { Squad } from "./Squad";
+import { Creep, StructureTower } from "game/prototypes";
 import { HEAL, TOWER_RANGE } from "game/constants";
+
+import { getMaxHeal, getMaxTowerDamage } from "shared/combat";
 import { hasPart } from "shared/creep";
 
 let towers: StructureTower[] = [];

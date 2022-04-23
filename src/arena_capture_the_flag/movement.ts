@@ -1,7 +1,8 @@
-import { getObjectsByPrototype, getTerrainAt, getTicks } from "game";
+import { getObjectsByPrototype, getTerrainAt } from "game";
 import { TERRAIN_WALL, TERRAIN_SWAMP } from "game/constants";
 import { CostMatrix } from "game/path-finder";
 import { Creep, StructureTower } from "game/prototypes";
+
 import { getAdjacentPositions } from "shared/position";
 
 let _baseCm: CostMatrix | null = null;

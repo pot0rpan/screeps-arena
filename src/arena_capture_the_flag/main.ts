@@ -1,34 +1,69 @@
-import { ATTACK, HEAL, RANGED_ATTACK } from "game/constants";
-import { initAttackSquads, initAttackSquads2, runAttackSquads } from "./attackers";
-import { Creep, RoomPosition } from "game/prototypes";
+import { arenaInfo, getCpuTime } from "game";
+import { HEAL } from "game/constants";
+import { Creep } from "game/prototypes";
 import { getObjectsByPrototype } from "game/utils";
-import { runTowers } from "./towers";
+import { Visual } from "game/visual";
 import { Flag } from "arena";
-import { runDefenders, runHealDefender } from "./defenders";
-import { printComparison } from "utils/logging";
 import _ from "lodash";
-import { AttackManager } from "./Attack";
+
+import "shared/prototypes/Visual";
+import "shared/prototypes/Creep";
+import "shared/prototypes/CostMatrix";
+
+import { printComparison } from "utils/logging";
 import { hasPart } from "shared/creep";
+import { OffenseManager } from "./OffenseManager";
+import { runTowers } from "./towers";
 
-// declare module "game/prototypes" {
-//   interface Creep {
-//     initialPos: RoomPosition;
-//   }
-// }
-
-// You can also import your files like this:
-// import {roleAttacker} from './roles/attacker.mjs';
-
-// We can define global objects that will be valid for the entire match.
-// The game guarantees there will be no global reset during the match.
-// Note that you cannot assign any game objects here, since they are populated on the first tick, not when the script is initialized.
 let isFirstTick = true;
 let attackers: Creep[];
 let defenders: Creep[];
 let enemyCreeps: Creep[];
 let myFlag: Flag;
 let enemyFlag: Flag;
-let attackManager: AttackManager;
+let offenseManager: OffenseManager;
+
+let STARTING_HITS = 12800;
+
+function displayVisuals(friendlies: Creep[], enemies: Creep[]): void {
+  const visual = new Visual();
+
+  // Friendly creep count
+  visual.progress(friendlies.length, 14, { x: 20, y: 2 }, 15, "fraction", "Friendly Creeps");
+
+  // Friendly creep count
+  visual.progress(enemies.length, 14, { x: 40, y: 2 }, 15, "fraction", "Friendly Creeps");
+
+  // Friendly hits
+  visual.progress(
+    friendlies.reduce((sumHits, c) => sumHits + c.hits, 0),
+    STARTING_HITS,
+    { x: 20, y: 4 },
+    15,
+    "fraction",
+    "Friendly Hits"
+  );
+
+  // Enemy hits
+  visual.progress(
+    enemies.reduce((sumHits, c) => sumHits + c.hits, 0),
+    STARTING_HITS,
+    { x: 40, y: 4 },
+    15,
+    "fraction",
+    "Enemy Hits"
+  );
+
+  // CPU
+  visual.progress(
+    getCpuTime(),
+    isFirstTick ? arenaInfo.cpuTimeLimitFirstTick : arenaInfo.cpuTimeLimit,
+    { x: 75, y: 2 },
+    15,
+    "percent",
+    "CPU"
+  );
+}
 
 // This is the only exported function from the main module. It is called every tick.
 export function loop(): void {
@@ -41,42 +76,32 @@ export function loop(): void {
     attackers = myCreeps.filter(creep => creep.id !== defender.id);
     defenders = [defender];
 
-    // attackers = myCreeps.filter(creep => hasPart(creep, RANGED_ATTACK) || hasPart(creep, HEAL));
-    // defenders = myCreeps.filter(creep => hasPart(creep, ATTACK));
     enemyCreeps = getObjectsByPrototype(Creep).filter(i => !i.my);
     myFlag = getObjectsByPrototype(Flag).find(i => i.my) as Flag;
     enemyFlag = getObjectsByPrototype(Flag).find(i => !i.my) as Flag;
 
-    // attackManager = new AttackManager(myFlag, enemyFlag, attackers);
-    initAttackSquads2(attackers);
+    offenseManager = new OffenseManager(myFlag, enemyFlag, attackers, enemyCreeps);
   } else {
     attackers = attackers.filter(creep => creep.exists);
     defenders = defenders.filter(creep => creep.exists);
     enemyCreeps = enemyCreeps.filter(creep => creep.exists);
   }
 
-  printComparison("Creeps", attackers.length + defenders.length, enemyCreeps.length);
-  printComparison(
-    "Parts",
-    [...attackers, ...defenders].reduce((sum, c) => sum + c.body.length, 0),
-    enemyCreeps.reduce((sum, c) => sum + c.body.length, 0)
-  );
   printComparison(
     "Heal Parts",
     _.sumBy([...attackers, ...defenders], c => _.sumBy(c.body, p => (p.type === HEAL && p.hits ? 1 : 0))),
     _.sumBy(enemyCreeps, c => _.sumBy(c.body, p => (p.type === HEAL && p.hits ? 1 : 0)))
   );
-  printComparison(
-    "Hits",
-    [...attackers, ...defenders].reduce((sum, c) => sum + c.hits, 0),
-    enemyCreeps.reduce((sum, c) => sum + c.hits, 0)
-  );
 
-  runTowers(myFlag, enemyCreeps, [...attackers, ...defenders]);
-  // runDefenders(defenders, enemyCreeps, myFlag, enemyFlag);
-  runHealDefender(defenders, myFlag);
-  runAttackSquads(attackers, defenders, enemyCreeps, myFlag, enemyFlag);
-  // attackManager.run([...attackers, ...defenders], enemyCreeps);
+  defenders.forEach(c => {
+    c.moveTo(myFlag);
+    c.heal(c);
+  });
+
+  offenseManager.run(attackers, enemyCreeps);
+  runTowers(myFlag, enemyCreeps, attackers);
+
+  displayVisuals([...attackers, ...defenders], enemyCreeps);
 
   isFirstTick = false;
 }

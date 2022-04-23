@@ -65,3 +65,18 @@ export function positionAtDirection(fromPos: RoomPosition, direction: DirectionC
 export function getDirectionTo(fromPos: RoomPosition, toPos: RoomPosition): DirectionConstant {
   return getDirection(toPos.x - fromPos.x, toPos.y - fromPos.y);
 }
+
+export function getAveragePos(positions: RoomPosition[]): RoomPosition {
+  let sumX = 0;
+  let sumY = 0;
+
+  for (const pos of positions) {
+    sumX += pos.x;
+    sumY += pos.y;
+  }
+
+  return {
+    x: Math.round(sumX / positions.length),
+    y: Math.round(sumY / positions.length)
+  };
+}

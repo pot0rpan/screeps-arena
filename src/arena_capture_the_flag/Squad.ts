@@ -1,14 +1,14 @@
-import { Creep, Id, RoomPosition } from "game/prototypes";
-import { CreepMoveReturnCode, HEAL, OK, TERRAIN_WALL } from "game/constants";
-import { flee, healCreeps, moveToCreep, pursueAttack, rangedAttackHostiles } from "shared/combat";
 import { BodyPart } from "arena";
-import { CostMatrix, MoveToOpts, searchPath } from "game/path-finder";
-import { hasPart } from "shared/creep";
-import { getDirection, getTerrainAt } from "game";
-import { getAdjacentPositions } from "shared/position";
-import { getBaseCostMatrix } from "./movement";
-import { Visual } from "game/visual";
+import { getDirection } from "game";
+import { CreepMoveReturnCode, HEAL } from "game/constants";
+import { Creep, RoomPosition } from "game/prototypes";
+import { MoveToOpts, searchPath } from "game/path-finder";
 import { getObjectsByPrototype } from "game/utils";
+import { Visual } from "game/visual";
+
+import { flee, healCreeps, moveToCreep, pursueAttack, rangedAttackHostiles } from "shared/combat";
+import { hasPart } from "shared/creep";
+import { getBaseCostMatrix } from "./movement";
 
 type SquadState = "regroup" | "attack" | "retreat" | "pickup" | "flag";
 
