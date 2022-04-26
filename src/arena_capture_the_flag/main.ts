@@ -14,6 +14,7 @@ import { printComparison } from "utils/logging";
 import { hasPart } from "shared/creep";
 import { OffenseManager } from "./OffenseManager";
 import { runTowers } from "./towers";
+import { getBaseCostMatrix } from "shared/costMatrix";
 
 let isFirstTick = true;
 let attackers: Creep[];
@@ -81,6 +82,9 @@ export function loop(): void {
     enemyFlag = getObjectsByPrototype(Flag).find(i => !i.my) as Flag;
 
     offenseManager = new OffenseManager(myFlag, enemyFlag, attackers, enemyCreeps);
+
+    // Call this so it gets cached with flag data, then we don't need to pass it the rest of the game
+    getBaseCostMatrix(myFlag, enemyFlag);
   } else {
     attackers = attackers.filter(creep => creep.exists);
     defenders = defenders.filter(creep => creep.exists);

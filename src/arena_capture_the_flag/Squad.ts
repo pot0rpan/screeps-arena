@@ -8,7 +8,7 @@ import { Visual } from "game/visual";
 
 import { flee, healCreeps, moveToCreep, pursueAttack, rangedAttackHostiles } from "shared/combat";
 import { hasPart } from "shared/creep";
-import { getBaseCostMatrix } from "./movement";
+import { getBaseCostMatrix } from "shared/costMatrix";
 
 type SquadState = "regroup" | "attack" | "retreat" | "pickup" | "flag";
 

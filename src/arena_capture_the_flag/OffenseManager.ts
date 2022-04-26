@@ -20,7 +20,7 @@ import { RANGED_MASS_ATTACK_POWER } from "shared/combat";
 import { getEnemyCostMatrix } from "shared/costMatrix";
 import { moveRatio, hasPart } from "shared/creep";
 import { getAdjacentPositions } from "shared/position";
-import { Swarm } from "./Swarm";
+import { Swarm } from "../shared/Swarm";
 import { Squad } from "./Squad";
 
 declare module "game/prototypes" {
@@ -198,14 +198,17 @@ export class OffenseManager {
       if (
         !c.target?.exists ||
         (c.getRangeTo(c.target) > 1 &&
-          c.findInRange(enemies, 5).filter(e => e.hasPart(ATTACK) || e.hasPart(RANGED_ATTACK)).length)
+          (c.findInRange(enemies, 5).filter(e => e.hasPart(ATTACK) || e.hasPart(RANGED_ATTACK)).length ||
+            c.target.findInRange(enemies, 4).filter(e => e.hasPart(ATTACK) || e.hasPart(RANGED_ATTACK)).length))
       ) {
         this.swarm.addCreep(c);
         this.pickupCreeps = this.pickupCreeps.filter(pc => pc.id !== c.id);
         return;
       }
 
-      c.moveTo(c.target);
+      c.moveTo(c.target, {
+        costMatrix: getEnemyCostMatrix(enemies, 6)
+      });
       new Visual().line(c, c.target, { color: "white", opacity: 0.4 });
     });
   }

@@ -5,7 +5,7 @@ import { findClosestByRange, getObjectsByPrototype, getRange, getTerrainAt } fro
 import { Visual } from "game/visual";
 import _ from "lodash";
 
-import { addEnemiesToCostMatrix, getBaseCostMatrix, SWAMP_COST } from "shared/costMatrix";
+import { addEnemiesToCostMatrix, addStructuresToCostMatrix, getBaseCostMatrix, SWAMP_COST } from "shared/costMatrix";
 import { getAdjacentPositions, getAveragePos, getDirectionTo, packPos, unpackPos } from "shared/position";
 
 export class Swarm {
@@ -57,11 +57,19 @@ export class Swarm {
   }
 
   public move2(target: RoomPosition, range = 1): void {
+    if (!this.creeps.length) return;
+
     const attackers = new Map<Id<Creep>, Creep>();
     const rangers = new Map<Id<Creep>, Creep>();
     const healers = new Map<Id<Creep>, Creep>();
-    const takenPositions = new Set<number>();
     const avgSwarmPos = this.getAvgSwarmPos();
+    const takenPositions = new Set<number>(
+      ...[
+        getObjectsByPrototype(Creep)
+          .filter(c => !this.creeps.some(cc => cc.id === c.id))
+          .map(c => packPos(c))
+      ]
+    );
 
     new Visual().circle(avgSwarmPos, { fill: "green", radius: 1, opacity: 0.4 });
 
@@ -70,9 +78,9 @@ export class Swarm {
       const numRanged = c.getBodyparts(RANGED_ATTACK);
       const numHeal = c.getBodyparts(HEAL);
 
-      if (numAttack > numRanged && numAttack > numHeal) {
+      if (numAttack >= numRanged && numAttack >= numHeal) {
         attackers.set(c.id, c);
-      } else if (numRanged > numAttack && numRanged > numHeal) {
+      } else if (numRanged >= numAttack && numRanged >= numHeal) {
         rangers.set(c.id, c);
       } else {
         healers.set(c.id, c);
@@ -89,21 +97,24 @@ export class Swarm {
           return;
         }
 
-        const costMatrix = getBaseCostMatrix();
+        const costMatrix = addStructuresToCostMatrix(getBaseCostMatrix());
 
         for (const packedPos of takenPositions.values()) {
           const pos = unpackPos(packedPos);
 
           if (c.getRangeTo(pos) === 1) {
             costMatrix.set(pos.x, pos.y, 11);
-          } else {
-            costMatrix.set(pos.x, pos.y, Math.max(costMatrix.get(pos.x, pos.y), 1));
+          } else if (costMatrix.get(pos.x, pos.y) !== 255) {
+            costMatrix.set(pos.x, pos.y, 1);
           }
         }
 
         let ret: FindPathResult;
 
-        if (c.getRangeTo(avgSwarmPos) > 3 + Math.round(Math.random() * 2) || c.findInRange(this.creeps, 1).length < 2) {
+        if (
+          this.creeps.length > 3 &&
+          (c.getRangeTo(avgSwarmPos) > 3 + Math.round(Math.random() * 2) || c.findInRange(this.creeps, 1).length < 2)
+        ) {
           // If all alone, retreat to swarm no matter what the target is
           // also avoid hostiles as best as we can to avoid getting killed alone
           // set cost slightly below swamp to prefer a near miss over getting stuck
@@ -113,7 +124,11 @@ export class Swarm {
             6
           );
 
-          ret = searchPath(c, { pos: avgSwarmPos, range: 2 }, { costMatrix, plainCost: 2, swampCost: SWAMP_COST });
+          ret = searchPath(
+            c,
+            { pos: avgSwarmPos, range: this.creeps.length < 6 ? 1 : 2 },
+            { costMatrix, plainCost: 2, swampCost: SWAMP_COST }
+          );
           new Visual().line(c, avgSwarmPos, { color: "orange", opacity: 0.4 });
         } else {
           const targets: { pos: RoomPosition; range: number }[] = [];
@@ -148,7 +163,7 @@ export class Swarm {
             { pos: target, range: c.hasPart(ATTACK) ? Math.max(range - 1, 0) : range },
             { costMatrix, plainCost: 2, swampCost: 10 }
           );
-          new Visual().line(c, target, { color: "blue", opacity: 0.4 });
+          new Visual().line(c, target, { color: "blue", opacity: 0.2 });
         }
 
         if (ret.incomplete || !ret.path.length || takenPositions.has(packPos(ret.path[0]))) {
